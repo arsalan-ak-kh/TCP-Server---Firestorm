@@ -55,9 +55,9 @@ bool send_all(int socket_fd,const char* data,unsigned int length)
 
 int connect_to_5744()
 {
-    int forward_socket =socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
+    int operational_socket =socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
 
-    if (forward_socket < 0)
+    if (operational_socket < 0)
     {
         perror("socket for 5744");
         return -1;
@@ -68,19 +68,19 @@ int connect_to_5744()
     forward_addr.sin_port =htons(5744);
     forward_addr.sin_addr.s_addr =htonl(INADDR_LOOPBACK);
     
-    if (connect(forward_socket,reinterpret_cast<sockaddr*>(&forward_addr),sizeof(forward_addr)) < 0)
+    if (connect(operational_socket,reinterpret_cast<sockaddr*>(&forward_addr),sizeof(forward_addr)) < 0)
     {
         perror("issue with connectting to 5744"); // Failure mode ref : https://man7.org/linux/man-pages/man2/connect.2.html
-        close(forward_socket);
+        close(operational_socket);
         return -1; // -1 will indicate failure to connect , follows normal conventions
     }
 
-    return forward_socket;
+    return operational_socket;
 }
 
 
 
-bool forward_data(int& forward_socket,const char* data,unsigned int length)
+bool forward_data(int& operational_socket,const char* data,unsigned int length)
 {
     if (length == 0)
     {
@@ -91,13 +91,13 @@ bool forward_data(int& forward_socket,const char* data,unsigned int length)
     // Make sure we have a connection.
     // ======
 
-    if (forward_socket < 0)
+    if (operational_socket < 0)
     {
         std::cout<< "[5744] No connection. Connecting...\n";
 
-        forward_socket =connect_to_5744();
+        operational_socket =connect_to_5744();
 
-        if (forward_socket < 0)
+        if (operational_socket < 0)
         {
             return false;
         }
@@ -107,27 +107,27 @@ bool forward_data(int& forward_socket,const char* data,unsigned int length)
     // First attempt.
     // =====
 
-    if (send_all(forward_socket,data,length))
+    if (send_all(operational_socket,data,length))
     {
         std::cout << "Data sent to 5744 \n";
         return true; // if data is sent correctly leave the fct
     }
     else
     {
-        close(forward_socket);
-        forward_socket = -1;
+        close(operational_socket);
+        operational_socket = -1;
 
         std::cout << "Data NOT SENT , Another attempt to reconnect \n";
 
-        forward_socket =connect_to_5744();
+        operational_socket =connect_to_5744();
 
-        if (forward_socket < 0)
+        if (operational_socket < 0)
         {
             std::cout << "Reconnect failed.\n";
             return false;
         }
 
-        if (send_all(forward_socket,data,length))
+        if (send_all(operational_socket,data,length))
         {
             std::cout << "Data sent to 5744 after reconnect.\n";
             return true;
@@ -144,11 +144,11 @@ bool forward_data(int& forward_socket,const char* data,unsigned int length)
 
 
 
-unsigned int find_ctfs(const std::vector<char>& stream_buffer)
+unsigned int find_ctfs(const std::vector<char>& continious_buffer)
 {
     const unsigned int CTFS_SIZE = 4;
 
-    unsigned int buffer_size = static_cast<unsigned int>(stream_buffer.size());
+    unsigned int buffer_size = static_cast<unsigned int>(continious_buffer.size());
 
     if (buffer_size < CTFS_SIZE)
     {
@@ -157,7 +157,7 @@ unsigned int find_ctfs(const std::vector<char>& stream_buffer)
 
     for (unsigned int i = 0;i + CTFS_SIZE <= buffer_size;++i)
     {
-        if (std::memcmp(stream_buffer.data() + i,"CTFS",CTFS_SIZE) == 0) // looks for the full CTFS marker
+        if (std::memcmp(continious_buffer.data() + i,"CTFS",CTFS_SIZE) == 0) // looks for the full CTFS marker
         {
             return i;
         }
@@ -174,7 +174,7 @@ unsigned int find_ctfs(const std::vector<char>& stream_buffer)
 int main()
 {
     // =============
-    // 1. CREATE TCP SOCKET
+    // 2. CREATE TCP SOCKET
     //
     // This socket receives traffic on port 5733. AF_INET = IPv4 , SOCK_STREAM = Byte stream ( property of TCP ) , IPPROTO_TCP = TCP
     // =============
@@ -188,22 +188,7 @@ int main()
     }
 
 
-    // =============
-    // 2. ALLOW PORT REUSE
-    // =============
-    /*
-    int opt = 1;
 
-
-    if (setsockopt(TCP_socket,SOL_SOCKET,SO_REUSEADDR,&opt,sizeof(opt)) < 0)
-    {
-        perror("setsockopt failure "); //Failure mode for erno ref :https://man7.org/linux/man-pages/man2/setsockopt.2.html
-
-        close(TCP_socket);
-
-        return 1;
-    }
-    */
 
     // =============
     // 3. CREATE SERVER ADDRESS
@@ -245,16 +230,14 @@ int main()
         return 1;
     }
 
+    
+    
+    std::cout
+        << "Port 5733 is ready \n";
 
     std::cout
-        << "\n=============\n";
-
-    std::cout
-        << "Listening on port 5733\n";
-
-    std::cout
-        << "===============\n";
-
+        << "|||||||||||\n";
+    
 
     // =============
     // 6. Accept a connection on a socket ( only one at a time )
@@ -286,7 +269,7 @@ int main()
     // -1 means not currently connected to 5744.
     // =============
 
-    int forward_socket = -1;
+    int operational_socket = -1;
 
 
     // =============
@@ -306,7 +289,7 @@ int main()
     // recv() does NOT preserve application packet boundaries.
     // =================
 
-    std::vector<char> stream_buffer; // TCP stream buffer ( will hold all incoming data )
+    std::vector<char> continious_buffer; // TCP stream buffer ( will hold all incoming data )
 
     char recv_buffer[4096]; // Receiving temp buffer for incoming data
 
@@ -366,7 +349,7 @@ int main()
         // ADD DATA in RECV BUFFER TO STREAM BUFFER
         // =========
 
-        stream_buffer.insert(stream_buffer.end(),recv_buffer,recv_buffer + bytes_read);
+        continious_buffer.insert(continious_buffer.end(),recv_buffer,recv_buffer + bytes_read);
 
         // =========
         // PROCESS EVERYTHING CURRENTLY AVAILABLE
@@ -378,9 +361,9 @@ int main()
             // FIND CTFS
             // =====
 
-            unsigned int ctfs_position = find_ctfs(stream_buffer);
+            unsigned int ctfs_position = find_ctfs(continious_buffer);
 
-            unsigned int buffer_size =static_cast<unsigned int>(stream_buffer.size());
+            unsigned int buffer_size =static_cast<unsigned int>(continious_buffer.size());
 
             // =====
             // Option 1 :CTFS NOT FOUND
@@ -396,7 +379,7 @@ int main()
                     // FORWARD OPERATIONAL DATA
                     // =========================================
 
-                    if (!forward_data(forward_socket,stream_buffer.data(),forward_size))
+                    if (!forward_data(operational_socket,continious_buffer.data(),forward_size))
                     {
                         std::cout<< "[ERROR] Forwarding operational data failed.\n";
 
@@ -410,7 +393,7 @@ int main()
                     // REMOVE the operational data forwarded to 5744
                     // =========================================
 
-                    stream_buffer.erase(stream_buffer.begin(),stream_buffer.begin() + forward_size);
+                    continious_buffer.erase(continious_buffer.begin(),continious_buffer.begin() + forward_size);
                 }
 
                 break; // you need to wait for more data to come through
@@ -429,7 +412,7 @@ int main()
                 // FORWARD DATA BEFORE CTFS
                 // =============================================
 
-                if (!forward_data(forward_socket,stream_buffer.data(),ctfs_position))
+                if (!forward_data(operational_socket,continious_buffer.data(),ctfs_position))
                 {
                     recieving = false;
                     break;
@@ -440,7 +423,7 @@ int main()
                 // REMOVE FORWARDED DATA [ packet = header + payload]
                 // =============================================
 
-                stream_buffer.erase(stream_buffer.begin(),stream_buffer.begin() + ctfs_position);
+                continious_buffer.erase(continious_buffer.begin(),continious_buffer.begin() + ctfs_position);
             }
 
 
@@ -448,7 +431,7 @@ int main()
             // CHECK COMPLETE HEADER - we could | 50 bytes OP + 4 bytes of CTFS , meaning incomplete 
             // =====
 
-            if (static_cast<unsigned int>(stream_buffer.size()) < HEADER_SIZE)
+            if (static_cast<unsigned int>(continious_buffer.size()) < HEADER_SIZE)
             {
                 break; // need to continue recieving
             }
@@ -462,7 +445,7 @@ int main()
 
             uint16_t raw_sequence{}; // 2 bytes 
 
-            std::memcpy(&raw_sequence,stream_buffer.data() + 4,sizeof(raw_sequence)); // given that CTFS is at position 0 , then seq is at 4 . 
+            std::memcpy(&raw_sequence,continious_buffer.data() + 4,sizeof(raw_sequence)); // given that CTFS is at position 0 , then seq is at 4 . 
 
             uint16_t sequence =ntohs(raw_sequence); // ensure correct interpretation of seq bytes.
 
@@ -475,7 +458,7 @@ int main()
 
             uint16_t raw_length{};
 
-            std::memcpy(&raw_length,stream_buffer.data() + 6,sizeof(raw_length));
+            std::memcpy(&raw_length,continious_buffer.data() + 6,sizeof(raw_length));
 
             uint16_t payload_length =ntohs(raw_length);
 
@@ -489,7 +472,7 @@ int main()
             // CHECK COMPLETE PACKET - got complete header but not full payload
             // =====
 
-            if (static_cast<unsigned int>(stream_buffer.size()) < complete_packet_size)
+            if (static_cast<unsigned int>(continious_buffer.size()) < complete_packet_size)
             {
                 break; // need to recieve rest of payload
             }
@@ -498,7 +481,7 @@ int main()
             // EXTRACT PAYLOAD
             // =====
 
-            std::vector<char> payload(stream_buffer.begin() + HEADER_SIZE,stream_buffer.begin() + complete_packet_size);
+            std::vector<char> payload(continious_buffer.begin() + HEADER_SIZE,continious_buffer.begin() + complete_packet_size);
 
             // =====
             // MAke sure that the payload is all here 
@@ -522,20 +505,20 @@ int main()
             // REMOVE COMPLETE CTFS PACKET
             // =====
 
-            stream_buffer.erase(stream_buffer.begin(),stream_buffer.begin() + complete_packet_size);
+            continious_buffer.erase(continious_buffer.begin(),continious_buffer.begin() + complete_packet_size);
         }
     }
 
 
-    if (!stream_buffer.empty()) // if theres any more char in the buffer
+    if (!continious_buffer.empty()) // if theres any more char in the buffer
     {
         // -----------------------------------------------------
         // Forward all the leftover bytes.
         // -----------------------------------------------------
 
-        unsigned int leftover_size = static_cast<unsigned int>(stream_buffer.size());
+        unsigned int leftover_size = static_cast<unsigned int>(continious_buffer.size());
 
-        if (!forward_data(forward_socket,stream_buffer.data(),leftover_size))
+        if (!forward_data(operational_socket,continious_buffer.data(),leftover_size))
         {
             std::cout << "Left overs not sent";
         }
@@ -549,7 +532,7 @@ int main()
         // Clear buffer after successful forwarding.
         // -----------------------------------------------------
 
-        stream_buffer.clear();
+        continious_buffer.clear();
     }
 
 
@@ -563,9 +546,9 @@ int main()
     {
         std::cerr << "[PDF] Error opening Output.pdf\n";
 
-        if (forward_socket >= 0)
+        if (operational_socket >= 0)
         {
-            close(forward_socket);
+            close(operational_socket);
         }
 
         close(client_socket);
@@ -590,9 +573,9 @@ int main()
             std::cerr<< "[PDF] Error writing PDF\n";
             std::fclose(pdf);
 
-            if (forward_socket >= 0)
+            if (operational_socket >= 0)
             {
-                close(forward_socket);
+                close(operational_socket);
             }
 
             close(client_socket);
@@ -614,9 +597,9 @@ int main()
     // 15. CLEAN UP
     // =============
 
-    if (forward_socket >= 0)
+    if (operational_socket >= 0)
     {
-        close(forward_socket);
+        close(operational_socket);
     }
 
     close(client_socket);
